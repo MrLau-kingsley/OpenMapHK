@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>香港三維地圖</title>
+<link href="Cesium/Widgets/widgets.css" rel="stylesheet">
+<style>
+  html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; background: #0d1a26; }
+  /* WebView 內 % 高度有時計算成 0，改用 fixed 直接貼齊視窗 */
+  #cesium { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #cesium .cesium-widget, #cesium .cesium-widget canvas { width: 100%; height: 100%; }
+  #hint {
+    display: none;
+    position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 10;
+    max-width: 80%;
+    font: 13px/1.6 -apple-system, "PingFang HK", "Noto Sans TC", sans-serif;
+    color: #ffffff; background: rgba(150, 30, 30, 0.85);
+    padding: 10px 14px; border-radius: 10px; pointer-events: none;
+  }
+  .cesium-viewer-bottom { display: none !important; }
+</style>
+<script>
+  window.CESIUM_BASE_URL = 'Cesium/';
+</script>
+<script src="Cesium/Cesium.js"></script>
+</head>
+<body>
+<div id="cesium"></div>
+<div id="hint"></div>
+<script>
+  var params = new URLSearchParams(location.search);
+  var startLat = parseFloat(params.get('lat') || '22.3193');
+  var startLng = parseFloat(params.get('lng') || '114.1694');
+  var apiKey = params.get('key') || '';
+  var viewer = null;
+  var tileset = null;
+
+  function status(msg) {
+    try { AndroidBridge.onStatus(msg); } catch (e) { /* 非 Android 環境 */ }
+  }
+
+  function boot() {
+    try {
+      var imagery = new Cesium.UrlTemplateImageryProvider({
+        url: 'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png',
+        maximumLevel: 20,
+        credit: 'Aerial Photograph from Lands Department'
+      });
+      imagery.errorEvent.addEventListener(function (err) {
+        status('imagery-error: ' + (err && err.message ? err.message : err));
+      });
+
+      viewer = new Cesium.Viewer('cesium', {
+        baseLayer: new Cesium.ImageryLayer(imagery),
+        animation: false,
+        timeline: false,
+        geocoder: false,
+        homeButton: false,
+        sceneModePicker: false,
+        baseLayerPicker: false,
+        navigationHelpButton: false,
+        infoBox: false,
+        selectionIndicator: false,
+        fullscreenButton: false,
+        shouldAnimate: false
+      });
+
+      viewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#1b3a4b');
+      viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#34506b');
+      viewer.scene.globe.enableLighting = false;
+      viewer.scene.globe.depthTestAgainstTerrain = true;
+      viewer.scene.skyBox.show = false;
+      viewer.scene.screenSpaceCameraController.minimumZoomDistance = 15;
+
+      // 直接 setView（不用 flyTo），避免飛行動畫在 WebView 內未完成
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(startLng, startLat, 1200),
+        orientation: {
+          heading: 0,
+          pitch: Cesium.Math.toRadians(-55),
+          roll: 0
+        }
+      });
+
+      var level = -1;
+      viewer.scene.globe.tileLoadProgressEvent.addEventListener(function (n) {
+        if (n === 0 && level !== 0) {
+          level = 0;
+          status('三維引擎已就緒 · 拖曳旋轉 · 雙指縮放');
+          try { AndroidBridge.onReady(); } catch (e) { }
+        }
+      });
+
+      hookPick();
+      viewer.resize();
+    } catch (err) {
+      var hint = document.getElementById('hint');
+      hint.style.display = 'block';
+      hint.textContent = '三維引擎載入失敗：' + err.message;
+      status('boot-error: ' + err.message);
+    }
+  }
+
+  function flyTo(lat, lng, height, heading) {
+    if (!viewer) return;
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(lng, lat, height || 1200),
+      orientation: {
+        heading: Cesium.Math.toRadians(heading || 0),
+        pitch: Cesium.Math.toRadians(-38),
+        roll: 0
+      },
+      duration: 1.5
+    });
+  }
+
+  function loadTiles(on) {
+    if (!viewer) return;
+    if (tileset) {
+      viewer.scene.primitives.remove(tileset);
+      tileset = null;
+    }
+    if (!on) {
+      status('tiles-off');
+      return;
+    }
+    var url = 'https://data.map.gov.hk/api/3d-data/3dtiles/f2/tileset.json';
+    if (apiKey) url += '?key=' + encodeURIComponent(apiKey);
+    status('tiles-loading');
+    Cesium.Cesium3DTileset.fromUrl(url, {
+      maximumScreenSpaceError: 16,
+      skipLevelOfDetail: true,
+      preferLeaves: true
+    }).then(function (ts) {
+      tileset = ts;
+      viewer.scene.primitives.add(ts);
+      status('tiles-on');
+    }).catch(function (err) {
+      status('tiles-error: ' + err.message);
+    });
+  }
+
+  function hookPick() {
+    var handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+    handler.setInputAction(function (movement) {
+      var ray = viewer.camera.getPickRay(movement.position);
+      var position = ray ? viewer.scene.globe.pick(ray, viewer.scene) : null;
+      if (!position) return;
+      var cartographic = Cesium.Cartographic.fromCartesian(position);
+      var lat = Cesium.Math.toDegrees(cartographic.latitude);
+      var lng = Cesium.Math.toDegrees(cartographic.longitude);
+      try { AndroidBridge.onPick(lat, lng); } catch (e) { }
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+  }
+
+  boot();
+</script>
+</body>
+</html>

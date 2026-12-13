@@ -1,0 +1,26 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Release 簽名（不要提交）
+keystore.properties
+keystore/
+
+# 建置產物與打包輸出（APK 走 GitHub Releases）
+/dist/*.apk
+*.jks
+*.keystore
+.idea/
+*.cpgz
